@@ -6,7 +6,7 @@
 //   2. DMG 다운로드 → SHA-256 검증(릴리스 asset digest)
 //   3. DMG를 읽기 전용으로 마운트 → 앱 복사(staging) → 번들 ID·버전·코드 서명 검증
 //   4. 앱이 종료된 뒤 작은 셸 스크립트가 기존 앱과 교체하고 다시 실행
-//      (Windows: 설치 프로그램(.exe)을 받아 SHA-256 검증 → 종료 후 PowerShell이 /S로 조용히 재설치)
+//      (Windows: 설치 프로그램(.exe)을 받아 SHA-256 검증 → 종료하면서 직접 실행해 /S로 조용히 재설치)
 //   5. 실패하면 이전 앱을 되돌리고, 다음 실행 때 원인과 수동 설치 방법을 안내
 const { app, net, shell, dialog, BrowserWindow } = require('electron');
 const fs = require('node:fs');
@@ -260,34 +260,39 @@ write true ""
 exit 0
 `;
 
-const WIN_INSTALL_SCRIPT = `param([int]$AppPid, [string]$Installer, [string]$Result, [string]$Relaunch, [string]$Version, [string]$Dir, [string]$Exe)
-# MD Editor 업데이트 설치 (Windows) — 앱이 완전히 종료된 뒤 실행된다
-for ($i = 0; $i -lt 150 -and (Get-Process -Id $AppPid -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
-$code = -1
-try {
-  $p = Start-Process -FilePath $Installer -ArgumentList '/S', '--updated' -Wait -PassThru
-  $code = $p.ExitCode
-} catch { $code = -2 }
-$ok = ($code -eq 0)
-$reason = if ($ok) { '' } else { "installer-exit-$code" }
-$json = @{ ok = $ok; version = $Version; reason = $reason; dir = $Dir; file = $Installer } | ConvertTo-Json -Compress
-[IO.File]::WriteAllText($Result, $json, (New-Object System.Text.UTF8Encoding $false))
-if ($Relaunch -eq '1' -and -not $env:MD_EDITOR_UPDATE_NO_RELAUNCH) { Start-Process -FilePath $Exe }
-`;
+function writeResult(result) {
+  try {
+    fs.writeFileSync(resultFile(), JSON.stringify(result), 'utf8');
+  } catch (err) {
+    console.warn('[updater] 결과 기록 실패:', err.message);
+  }
+}
+
+/**
+ * Windows: 설치 프로그램을 직접 실행한다.
+ * PowerShell을 거치면 안 된다. detached로 띄운 powershell.exe는 콘솔이 없어서
+ * 스크립트를 실행하기도 전에 종료된다 (nodejs/node#51018).
+ *   --updated   앱이 끝나기를 기다렸다가 설치
+ *   --force-run 조용한 설치(/S)여도 끝나면 앱을 다시 실행
+ */
+function runWindowsInstaller() {
+  const { installer, dir, version } = staged;
+  const args = ['/S', '--updated'];
+  if (relaunchAfterInstall && !process.env.MD_EDITOR_UPDATE_NO_RELAUNCH) args.push('--force-run');
+  // 성공 여부는 다음 실행 때 앱 버전으로 판단한다
+  const result = { pending: true, version, dir, file: installer };
+  writeResult(result);
+  const child = spawn(installer, args, { cwd: app.getPath('temp'), detached: true, stdio: 'ignore' });
+  child.on('error', (err) => {
+    writeResult({ ...result, pending: false, ok: false, reason: err.code || 'spawn-failed' });
+  });
+  child.unref();
+}
 
 function runInstallerOnQuit() {
   if (!installOnQuit || !staged) return;
   if (IS_WIN) {
-    const script = path.join(staged.dir, 'install.ps1');
-    fs.writeFileSync(script, '\ufeff' + WIN_INSTALL_SCRIPT, 'utf8'); // BOM: PowerShell 5.1이 UTF-8로 읽도록
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
-        '-AppPid', String(process.pid), '-Installer', staged.installer, '-Result', resultFile(),
-        '-Relaunch', relaunchAfterInstall ? '1' : '0', '-Version', staged.version, '-Dir', staged.dir, '-Exe', process.execPath],
-      { detached: true, stdio: 'ignore', windowsHide: true },
-    );
-    child.unref();
+    runWindowsInstaller();
     installOnQuit = false;
     return;
   }
@@ -311,8 +316,13 @@ async function reportPreviousResult() {
     return;
   }
   await fsp.rm(resultFile(), { force: true });
+  if (result.pending) {
+    result.ok = compareVersions(app.getVersion(), result.version) >= 0;
+    if (!result.ok) result.reason = 'not-installed';
+  }
   if (result.ok) {
-    if (result.dir) await fsp.rm(result.dir, { recursive: true, force: true }).catch(() => {});
+    // Windows에서는 설치 프로그램이 아직 끝나는 중일 수 있어 잠시 재시도한다
+    if (result.dir) await fsp.rm(result.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
     if (result.version === app.getVersion()) installedNotice = result.version;
     return;
   }
