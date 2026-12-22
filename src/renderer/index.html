@@ -93,7 +93,10 @@
         </label>
         <div id="search-results" class="search-results" hidden></div>
         <ul id="recent-list" class="recent-list"></ul>
-        <button id="recent-clear" class="recent-clear" type="button">목록 지우기</button>
+        <div id="recent-actions" class="recent-actions" hidden>
+          <button id="recent-clear-missing" class="recent-clear" type="button" title="이동되었거나 삭제된 파일만 목록에서 지웁니다" hidden></button>
+          <button id="recent-clear" class="recent-clear" type="button">목록 지우기</button>
+        </div>
       </div>
     </aside>
     <section id="editor-pane"></section>
