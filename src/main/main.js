@@ -69,6 +69,16 @@ function removeRecent(filePath) {
   settings.recentFiles = settings.recentFiles.filter((f) => f !== filePath);
   recentChanged();
 }
+/** 파일이 이동·삭제되어 찾을 수 없는 항목만 최근 문서에서 뺀다. 뺀 개수를 돌려준다 */
+function removeMissingRecent() {
+  const kept = settings.recentFiles.filter((f) => fs.existsSync(f));
+  const removed = settings.recentFiles.length - kept.length;
+  if (removed) {
+    settings.recentFiles = kept;
+    recentChanged();
+  }
+  return removed;
+}
 function recentChanged() {
   saveSettings();
   buildMenu();
@@ -662,6 +672,7 @@ ipcMain.handle('recent:search', async (_e, rawQuery) => {
   return results;
 });
 ipcMain.handle('recent:remove', (_e, p) => removeRecent(p));
+ipcMain.handle('recent:clear-missing', () => removeMissingRecent());
 ipcMain.handle('recent:clear', () => {
   settings.recentFiles = [];
   recentChanged();
@@ -744,6 +755,7 @@ function buildMenu() {
     ? [
         ...settings.recentFiles.map((f) => ({ label: path.basename(f), sublabel: path.dirname(f), click: () => openPath(f) })),
         { type: 'separator' },
+        { label: '찾을 수 없는 문서만 지우기', click: () => removeMissingRecent() },
         { label: '최근 문서 지우기', click: () => { settings.recentFiles = []; recentChanged(); } },
       ]
     : [{ label: '최근 문서 없음', enabled: false }];

@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('api', {
   recentSearch: (query) => ipcRenderer.invoke('recent:search', query),
   onTabReveal: (cb) => on('tab:reveal', cb),
   recentRemove: (p) => ipcRenderer.invoke('recent:remove', p),
+  recentClearMissing: () => ipcRenderer.invoke('recent:clear-missing'),
   recentClear: () => ipcRenderer.invoke('recent:clear'),
   onRecentChanged: (cb) => on('recent:changed', cb),
 

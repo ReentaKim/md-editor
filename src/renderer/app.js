@@ -741,8 +741,11 @@ window.addEventListener(
 // 폴더 탐색은 제공하지 않는다. 사용자가 이미 연 적 있는 파일만 보여준다.
 async function loadRecent() {
   const items = await api.recentList();
-  // 검색 결과를 보여 주는 중에는 '목록 지우기'를 숨긴다
-  $('#recent-clear').hidden = !items.length || document.querySelector('#search-results')?.hidden === false;
+  const missing = items.filter((item) => !item.exists).length;
+  $('#recent-clear-missing').hidden = !missing;
+  $('#recent-clear-missing').textContent = `찾을 수 없는 문서 지우기 (${missing})`;
+  // 검색 결과를 보여 주는 중에는 지우기 버튼을 숨긴다
+  $('#recent-actions').hidden = !items.length || document.querySelector('#search-results')?.hidden === false;
   if (!items.length) {
     el.recentList.innerHTML = '<li class="sb-empty">최근에 연 문서가 여기에 표시됩니다.<br/>⌘O로 파일을 열거나 창에 끌어다 놓으세요.</li>';
     return;
@@ -767,6 +770,11 @@ async function loadRecent() {
     }),
   );
 }
+$('#recent-clear-missing').addEventListener('click', async () => {
+  const removed = await api.recentClearMissing();
+  if (removed) toast(`찾을 수 없는 문서 ${removed}개를 목록에서 지웠습니다`);
+  else loadRecent(); // 그 사이 파일이 돌아온 경우 표시를 새로 고침
+});
 $('#recent-clear').addEventListener('click', () => api.recentClear());
 
 // ───────────────────────── 최근 문서 내용 검색 ─────────────────────────
@@ -791,7 +799,7 @@ function snippetHtml(text, start, length) {
 function setSearchMode(on) {
   resultsBox.hidden = !on;
   el.recentList.hidden = on;
-  $('#recent-clear').hidden = on || !el.recentList.querySelector('.recent-item');
+  $('#recent-actions').hidden = on || !el.recentList.querySelector('.recent-item');
 }
 
 async function runSearch() {
